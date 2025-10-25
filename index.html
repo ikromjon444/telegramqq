@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="uz">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Telegram</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.0.1/css/all.min.css"
+        integrity="sha512-2SwdPD6INVrV/lHTZbO2nodKhrnDdJK9/kg2XD1r9uGqPo1cUbujc+IYdlYdEErWNu69gVcYgdxlmVmzTWnetw=="
+        crossorigin="anonymous" referrerpolicy="no-referrer" />
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400..700&display=swap" rel="stylesheet">
+    <script src="https://telegram-s.onrender.com/socket.io/socket.io.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <!-- Username Modal -->
+    <div class="overlay" id="usernameModal">
+        <div class="card">
+            <h2>Foydalanuvchi nomini kiriting</h2>
+            <input type="text" id="usernameInput" placeholder="Ism kiriting">
+            <button id="submitUsername">Davom etish</button>
+        </div>
+    </div>
+
+    <!-- Chat -->
+    <div class="chat-container">
+        <div id="chatArea" style="display:flex; flex-direction:column; height:100%;">
+            <div class="topbar">
+                    <div class="toggle-btn" id="themeToggle"></div>
+
+                <div class="df">
+                    <span id="meLabel" style="margin-right:10px; color:#555;"></span>
+                    <button class="logout" id="logoutBtn">Chiqish</button>
+                </div>
+            </div>
+
+            <div id="chat"></div>
+
+        
+
+            <div class="input-area">
+                <input id="msg" placeholder="Xabar yozing..." autocomplete="off" />
+                <input type="file" id="imgInput" accept="image/*" style="display: none;" />
+                <button id="imgBtn" title="Rasm yuborish">
+                    img
+                </button>
+                <button id="send">send</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Rasmni katta ko‘rsatish uchun modal -->
+    <div id="imageModal">
+        <img id="modalImg" src="" style="max-width:90%; max-height:90%; border-radius: 10px;" />
+    </div>
+
+    <script>
+        const socket = io("https://telegram-s.onrender.com");
+        const chat = document.getElementById("chat");
+        const msg = document.getElementById("msg");
+        const send = document.getElementById("send");
+        const logoutBtn = document.getElementById("logoutBtn");
+        const meLabel = document.getElementById("meLabel");
+        const imgInput = document.getElementById("imgInput");
+        const imgBtn = document.getElementById("imgBtn");
+        const imageModal = document.getElementById("imageModal");
+        const modalImg = document.getElementById("modalImg");
+
+        let myId = null;
+        let userId = Math.random().toString(36).substring(2, 10);
+        let usernameData = null;
+        const userLastSeen = {};
+        let currentDeleteBtn = null;
+
+        // Username kiritish
+        document.getElementById("submitUsername").addEventListener("click", () => {
+            const username = document.getElementById("usernameInput").value.trim();
+            if (!username) return;
+            usernameData = {
+                username,
+                avatar: `https://api.dicebear.com/9.x/thumbs/svg?seed=${encodeURIComponent(username)}`
+            };
+            document.getElementById("usernameModal").style.display = "none";
+            meLabel.textContent = usernameData.username;
+            socket.emit("login", { username: usernameData.username, avatar: usernameData.avatar, id: userId });
+        });
+
+        socket.on("connect", () => {
+            myId = socket.id;
+        });
+
+        // Xabar yuborish funksiyasi
+        function sendMessage() {
+            const text = msg.value.trim();
+            if (!text) return;
+            socket.emit("chatMessage", text);
+            msg.value = "";
+        }
+
+        msg.addEventListener("keydown", e => {
+            if (e.key === "Enter") sendMessage();
+        });
+
+        send.onclick = sendMessage;
+
+        // Chat tarixini olish
+        socket.on("chatHistory", history => {
+            chat.innerHTML = "";
+            history.forEach(d => renderMessage(d));
+            chat.scrollTop = chat.scrollHeight;
+        });
+
+        // Yangi xabar kelganda
+        socket.on("chatMessage", data => {
+            userLastSeen[data.username] = new Date(data.time).toLocaleTimeString();
+            renderMessage(data);
+            chat.scrollTop = chat.scrollHeight;
+        });
+
+        // Rasm yuborish
+        imgBtn.onclick = () => imgInput.click();
+        imgInput.onchange = () => {
+            const file = imgInput.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = e => {
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.createElement("canvas");
+                    const ctx = canvas.getContext("2d");
+
+                    // Rasmni maksimal 800px gacha siqish
+                    const maxWidth = 800;
+                    const scale = Math.min(1, maxWidth / img.width);
+                    canvas.width = img.width * scale;
+                    canvas.height = img.height * scale;
+
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                    // Har qanday rasmni JPEG formatga o‘tkazib, siqib yuborish (0.8 sifat bilan)
+                    const convertedData = canvas.toDataURL("image/jpeg", 0.8);
+
+                    // Socket orqali yuboramiz
+                    socket.emit("chatMessage", "IMAGE:" + convertedData);
+                    imgInput.value = "";
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        };
+
+
+        // Xabarni render qilish
+        function renderMessage(data) {
+            const div = document.createElement("div");
+            div.classList.add("msg", data.userId === userId ? "right" : "left");
+            div.dataset.id = data.time + "_" + data.userId;
+            div.dataset.userid = data.userId;
+
+            let messageHtml;
+            if (typeof data.message === "string" && data.message.startsWith("IMAGE:")) {
+                messageHtml = `<img src="${data.message.replace("IMAGE:", "")}" alt="Image" style="max-width:300px; border-radius:8px;">`;
+            } else {
+                messageHtml = escapeHtml(data.message);
+            }
+
+            div.innerHTML = `
+                <img class="avatar" src="${data.avatar}" data-username="${data.username}" data-avatar="${data.avatar}">
+                <div class="bubble">
+                    <b>${data.username}:</b><br>
+                    ${messageHtml}
+                    <span class="time">${new Date(data.time).toLocaleTimeString()}</span>
+                </div>
+            `;
+            chat.appendChild(div);
+        }
+
+        // Xabar o‘chirish tugmasi va avatar bosilganda
+        chat.addEventListener("click", e => {
+            // Delete tugmasi
+            if (currentDeleteBtn) {
+                currentDeleteBtn.remove();
+                currentDeleteBtn = null;
+            }
+
+            let targetMsgDiv = e.target.closest(".msg");
+            if (!targetMsgDiv) return;
+
+            // Faqat o‘z xabaringiz uchun delete
+            if (targetMsgDiv.dataset.userid === userId) {
+                const btn = document.createElement("button");
+                btn.textContent = "Delete";
+                btn.style.position = "absolute";
+                btn.style.background = "red";
+                btn.style.color = "white";
+                btn.style.border = "none";
+                btn.style.borderRadius = "5px";
+                btn.style.padding = "2px 6px";
+                btn.style.cursor = "pointer";
+                btn.style.zIndex = "1000";
+                btn.style.top = targetMsgDiv.offsetTop + "px";
+                btn.style.left = (targetMsgDiv.offsetLeft + targetMsgDiv.offsetWidth + 5) + "px";
+                btn.onclick = () => {
+                    targetMsgDiv.remove();
+                    btn.remove();
+                    currentDeleteBtn = null;
+                };
+                chat.appendChild(btn);
+                currentDeleteBtn = btn;
+            }
+
+            // Avatar bosilganda oxirgi ko‘rilgan vaqt
+            if (e.target.classList.contains("avatar")) {
+                const username = e.target.dataset.username;
+                const lastSeen = userLastSeen[username] || "noma'lum";
+                const info = document.createElement("div");
+                info.style.textAlign = "center";
+                info.style.fontSize = "12px";
+                info.style.color = "#555";
+                info.textContent = `${username} (oxirgi xabar: ${lastSeen})`;
+                chat.appendChild(info);
+                chat.scrollTop = chat.scrollHeight;
+            }
+
+            // Rasm modal
+            if (e.target.tagName === "IMG" && e.target.parentElement.classList.contains("bubble")) {
+                modalImg.src = e.target.src;
+                imageModal.style.display = "flex";
+            }
+        });
+
+        // User qo‘shilganda/chiqganda
+        socket.on("userJoined", user => {
+            const info = document.createElement("div");
+            info.style.textAlign = "center";
+            info.style.fontSize = "25px";
+            info.style.color = "gray";
+            info.textContent = `${user.username} qo‘shildi`;
+            chat.appendChild(info);
+            chat.scrollTop = chat.scrollHeight;
+        });
+
+        socket.on("userLeft", username => {
+            const info = document.createElement("div");
+            info.style.textAlign = "center";
+            info.style.fontSize = "12px";
+            info.style.color = "gray";
+            info.textContent = `${username} chiqdi`;
+            chat.appendChild(info);
+            chat.scrollTop = chat.scrollHeight;
+        });
+
+        // HTML escape
+        function escapeHtml(text) {
+            const map = {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            };
+            return String(text).replace(/[&<>"']/g, m => map[m]);
+        }
+
+        // Chiqish tugmasi
+        logoutBtn.onclick = () => location.reload();
+
+        // Modal ustiga bosilganda yopish
+        imageModal.addEventListener("click", () => {
+            imageModal.style.display = "none";
+            modalImg.src = "";
+        });
+
+const overlay = document.getElementById('chat');
+const toggleBtn = document.getElementById('themeToggle');
+
+// localStorage dan o‘qish
+if (localStorage.getItem('overlayTheme') === 'dark') {
+  overlay.classList.add('dark');
+  toggleBtn.classList.add('active');
+}
+
+// Tugmaga bosilganda o‘zgartirish
+toggleBtn.addEventListener('click', () => {
+  overlay.classList.toggle('dark');
+  toggleBtn.classList.toggle('active');
+
+  if (overlay.classList.contains('dark')) {
+    localStorage.setItem('overlayTheme', 'dark');
+  } else {
+    localStorage.setItem('overlayTheme', 'light');
+  }
+});
+
+
+    </script>
+</body>
+
+</html>
